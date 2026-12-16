@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="es">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Stockline · Acceso</title><link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}"></head>
+<body class="login-page">
+  <main class="login-shell">
+    <section class="login-intro"><div class="brand-mark">SL</div><p class="eyebrow">CONTROL DE INVENTARIO</p><h1>Decisiones claras sobre tu stock.</h1><p class="muted">Importa, valúa y reporta tus existencias desde un solo espacio de trabajo.</p><div class="intro-rule"></div><p class="small">Métodos PEPS · UEPS · Promedio ponderado</p></section>
+    <section class="login-card"><p class="eyebrow">Bienvenido de nuevo</p><h2>Iniciar sesión</h2><p class="muted">Usa tus credenciales para entrar al panel.</p>
+      {% with messages = get_flashed_messages(with_categories=true) %}{% for category, message in messages %}<div class="alert {{ category }}">{{ message }}</div>{% endfor %}{% endwith %}
+      <form method="post"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><label>Usuario<input name="username" autocomplete="username" required placeholder="Ej. analista"></label><label>Clave<input type="password" name="password" autocomplete="current-password" required placeholder="••••••••"></label><button class="button primary" type="submit">Entrar al panel <span>→</span></button></form>
+      <div class="demo-access"><span>Accesos demo</span><p><strong>admin</strong> / admin123<br><strong>analista</strong> / analista123<br><strong>consulta</strong> / consulta123</p></div>
+    </section>
+  </main>
+</body></html>

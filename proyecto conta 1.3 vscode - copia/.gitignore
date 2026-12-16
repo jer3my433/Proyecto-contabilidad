@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+*.pyc
+inventario.db
+uploads/
+.secret_key

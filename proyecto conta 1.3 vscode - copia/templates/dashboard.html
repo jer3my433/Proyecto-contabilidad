@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="es" data-theme="paper">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stockline · Panel</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+<body>
+{% set can_edit = session.role in ['admin', 'analyst'] %}
+{% set titles = {'resumen': 'Resumen de inventario', 'inventario': 'Movimientos registrados', 'importar': 'Importar y valuar', 'manual': 'Registro manual', 'reportes': 'Reportes listos'} %}
+{% macro quantity(value) -%}
+  {%- if fractional_quantities -%}{{ '%.2f'|format(value) }}{%- else -%}{{ '%d'|format(value|int) }}{%- endif -%}
+{%- endmacro %}
+<div class="app-shell">
+  <aside class="sidebar">
+    <div class="brand"><div class="brand-mark">SL</div><span>stockline</span></div>
+    <nav>
+      <a class="active" href="#resumen">◈ <span>Resumen</span></a>
+      <a href="#inventario">▦ <span>Movimientos</span></a>
+      <a href="#importar">⇧ <span>Importar</span></a>
+      <a href="#reportes">▤ <span>Reportes</span></a>
+    </nav>
+    <div class="side-foot"><p class="small">Espacio operativo</p><a href="{{ url_for('logout') }}">↪ Cerrar sesión</a></div>
+  </aside>
+
+  <main class="content">
+    <header class="topbar">
+      <div><p class="eyebrow">{{ today }}</p><h1>{{ titles[active_section] }}</h1></div>
+      <div class="user-chip">
+        <span class="avatar">{{ session.username[0]|upper }}</span>
+        <span><strong>{{ session.username }}</strong><small>{{ session.role }}</small></span>
+        <button id="theme-toggle" class="icon-button" title="Cambiar tema">◐</button>
+      </div>
+    </header>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}{% for category, message in messages %}<div class="alert {{ category }}">{{ message }}</div>{% endfor %}{% endwith %}
+    {% if valuation_error %}<div class="alert error">La valuación no se puede calcular con los datos actuales: {{ valuation_error }}</div>{% endif %}
+
+    <div class="section-menu">
+      <label for="section-select">Sección</label>
+      <select id="section-select" data-base-url="{{ url_for('dashboard') }}">
+        {% for key, label in [('resumen', 'Resumen'), ('inventario', 'Movimientos'), ('importar', 'Importar y valuar'), ('manual', 'Registro manual'), ('reportes', 'Reportes')] %}
+        <option value="{{ key }}" {% if active_section == key %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    {% if can_edit %}
+    <form class="reset-form" method="post" action="{{ url_for('reset_evaluations') }}" onsubmit="return confirm('¿Borrar todos los movimientos registrados?');">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="button danger" type="submit">Limpiar evaluaciones</button>
+    </form>
+    {% endif %}
+
+    {% if active_section == 'manual' and can_edit %}
+    <form id="manual" class="manual-form panel" method="post" action="{{ url_for('manual_movement') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="panel-heading"><div><p class="eyebrow">REGISTRO DIRECTO</p><h2>Agregar un movimiento</h2></div></div>
+      <div class="manual-fields">
+        <label>Tipo<select name="type"><option value="entrada">Entrada (compra o saldo inicial)</option><option value="salida">Salida (venta)</option></select></label>
+        <label>Detalle<input name="description" placeholder="Ej. COMPRA 1"></label>
+        <label>Fecha<input name="date" type="date" value="{{ today_iso }}" required></label>
+        <label>Cantidad<input name="quantity" type="number" min="0.01" step="0.01" required></label>
+        <label>Costo unitario o precio de venta (Q)<input name="amount" type="number" min="0" step="0.01" required></label>
+        <label>Código (opcional)<input name="sku" placeholder="Ej. ART-001"></label>
+      </div>
+      <p class="small">En una entrada el valor es el costo unitario; en una salida es el precio de venta (el costo lo calcula cada método).</p>
+      <button class="button primary" type="submit">Guardar movimiento <span>→</span></button>
+    </form>
+    {% endif %}
+
+    <section id="resumen" class="metric-grid">
+      {% for result in results %}
+      <article class="metric {% if loop.last %}accent{% endif %}">
+        <span>Inventario final · {{ {'fifo': 'PEPS', 'lifo': 'UEPS', 'average': 'Promedio'}[result.method] }}</span>
+        <strong>Q {{ '%.2f'|format(result.summary.final_value) }}</strong>
+        <small>{{ '%.2f'|format(result.summary.final_quantity) }} unidades · costo de ventas Q {{ '%.2f'|format(result.summary.cost_of_sales) }}</small>
+      </article>
+      {% else %}
+      <article class="metric"><span>Inventario final</span><strong>—</strong><small>{{ movements|length }} movimientos registrados</small></article>
+      {% endfor %}
+    </section>
+
+    <section id="importar" class="workspace-grid">
+      <div class="panel import-panel">
+        <div class="panel-heading"><div><p class="eyebrow">NUEVA CARGA</p><h2>Importar y valuar</h2></div><span class="step">01 / 02</span></div>
+        <p class="muted">Carga tu archivo y se calculan los tres métodos (PEPS, UEPS y promedio ponderado) a la vez.</p>
+        {% if can_edit %}
+        <form id="import-form" data-sheets-url="{{ url_for('upload_sheets') }}" action="{{ url_for('upload') }}" method="post" enctype="multipart/form-data">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <label class="dropzone" for="file">
+            <span class="upload-icon">⇧</span><strong id="file-name">Suelta uno o varios archivos aquí</strong>
+            <small>Excel, CSV, PDF con texto o imágenes<br>Se pueden combinar varias fuentes</small>
+            <input id="file" type="file" name="file" accept=".csv,.xlsx,.xls,.pdf,.png,.jpg,.jpeg" multiple required>
+          </label>
+          <label id="worksheet-field" hidden>Ejercicio / hoja del Excel
+            <select id="worksheet" name="worksheet">
+              <option value="">Selecciona la hoja que vas a valuar</option>
+            </select>
+            <small>Los ejercicios se importan por separado para no mezclar sus inventarios.</small>
+          </label>
+          <p id="worksheet-status" class="small" role="status" hidden></p>
+          <button class="button primary" type="submit">Importar y calcular <span>→</span></button>
+        </form>
+        {% else %}<p class="small">Tu rol es de solo consulta: puedes ver y descargar reportes, pero no importar archivos.</p>{% endif %}
+      </div>
+
+      <div class="panel report-panel" id="reportes">
+        <div class="panel-heading"><div><p class="eyebrow">SALIDAS · GTQ</p><h2>Reportes listos</h2></div><span class="report-icon">▤</span></div>
+        <p class="muted">Descarga la valuación con el mismo diseño del Excel de control de inventario.</p>
+        <div class="report-links">
+          <a href="{{ url_for('valuation_report', method='fifo', report_format='excel') }}"><span class="file-type xlsx">XLS</span><span><strong>Excel · PEPS</strong><small>Archivo individual del método PEPS</small></span><b>↓</b></a>
+          <a href="{{ url_for('valuation_report', method='fifo', report_format='pdf') }}"><span class="file-type pdf">PDF</span><span><strong>PDF · PEPS</strong><small>Archivo individual del método PEPS</small></span><b>↓</b></a>
+          <a href="{{ url_for('valuation_report', method='lifo', report_format='excel') }}"><span class="file-type xlsx">XLS</span><span><strong>Excel · UEPS</strong><small>Archivo individual del método UEPS</small></span><b>↓</b></a>
+          <a href="{{ url_for('valuation_report', method='lifo', report_format='pdf') }}"><span class="file-type pdf">PDF</span><span><strong>PDF · UEPS</strong><small>Archivo individual del método UEPS</small></span><b>↓</b></a>
+          <a href="{{ url_for('valuation_report', method='average', report_format='excel') }}"><span class="file-type xlsx">XLS</span><span><strong>Excel · promedio ponderado</strong><small>Archivo individual del método promedio</small></span><b>↓</b></a>
+          <a href="{{ url_for('valuation_report', method='average', report_format='pdf') }}"><span class="file-type pdf">PDF</span><span><strong>PDF · promedio ponderado</strong><small>Archivo individual del método promedio</small></span><b>↓</b></a>
+          <a href="{{ url_for('valuation_detail', method='fifo') }}"><span class="file-type xlsx">KX</span><span><strong>Kardex PEPS</strong><small>Capas y validaciones</small></span><b>→</b></a>
+          <a href="{{ url_for('valuation_detail', method='lifo') }}"><span class="file-type xlsx">KX</span><span><strong>Kardex UEPS</strong><small>Capas y validaciones</small></span><b>→</b></a>
+          <a href="{{ url_for('valuation_detail', method='average') }}"><span class="file-type xlsx">KX</span><span><strong>Kardex promedio ponderado</strong><small>Capas y validaciones</small></span><b>→</b></a>
+          <a href="{{ url_for('valuation_comparison') }}"><span class="file-type xlsx">CMP</span><span><strong>Comparar métodos</strong><small>PEPS, UEPS y promedio</small></span><b>→</b></a>
+        </div>
+      </div>
+    </section>
+
+    <section id="inventario" class="inventory-section">
+      <div class="inventory-kardexes">
+      {% for result in results %}
+      <article class="panel method-kardex">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">KARDEX VALORIZADO</p>
+            <h2>{{ {'fifo': 'Método PEPS', 'lifo': 'Método UEPS', 'average': 'Promedio ponderado'}[result.method] }}</h2>
+          </div>
+          <span class="small">Inventario final: {{ '%.2f'|format(result.summary.final_quantity) }} unidades · Q {{ '%.2f'|format(result.summary.final_value) }}</span>
+        </div>
+        <div class="table-wrap">
+          <table class="complete-kardex">
+            <thead>
+              <tr class="column-groups">
+                <th rowspan="2">Fecha</th><th rowspan="2">Detalle</th>
+                <th colspan="3">Entradas</th><th colspan="3">Salidas</th><th colspan="3">Inventario final</th>
+              </tr>
+              <tr>
+                <th>Cantidad</th><th>Costo unitario</th><th>Valor</th>
+                <th>Cantidad</th><th>Costo unitario</th><th>Valor</th>
+                <th>Cantidad</th><th>Costo unitario</th><th>Valor</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in result.display_kardex %}
+              <tr>
+                <td>{{ row.date or '' }}</td><td>{{ row.detail or '' }}</td>
+                {% if row.entry %}<td>{{ quantity(row.entry[0]) }}</td><td>Q {{ '%.2f'|format(row.entry[1]) }}</td><td>Q {{ '%.2f'|format(row.entry[2]) }}</td>{% else %}<td></td><td></td><td></td>{% endif %}
+                {% if row.exit %}<td>{{ quantity(row.exit[0]) }}</td><td>Q {{ '%.2f'|format(row.exit[1]) }}</td><td>Q {{ '%.2f'|format(row.exit[2]) }}</td>{% else %}<td></td><td></td><td></td>{% endif %}
+                {% if row.balance %}<td>{{ quantity(row.balance[0]) }}</td><td>Q {{ '%.2f'|format(row.balance[1]) }}</td><td>Q {{ '%.2f'|format(row.balance[2]) }}</td>{% else %}<td></td><td></td><td></td>{% endif %}
+              </tr>
+              {% else %}
+              <tr><td colspan="11" class="empty">No hay movimientos para mostrar.</td></tr>
+              {% endfor %}
+            </tbody>
+            {% if result.kardex %}
+            <tfoot>
+              <tr class="kardex-total">
+                <td colspan="8"></td>
+                <td>{{ quantity(result.summary.final_quantity) }}</td>
+                <td>{% if result.method == 'average' and result.summary.final_quantity %}Q {{ '%.2f'|format(result.summary.final_unit_cost) }}{% endif %}</td>
+                <td>Q {{ '%.2f'|format(result.summary.final_value) }}</td>
+              </tr>
+            </tfoot>
+            {% endif %}
+          </table>
+        </div>
+      </article>
+      {% endfor %}
+      </div>
+      <section class="panel table-panel">
+      <div class="panel-heading"><div><p class="eyebrow">REGISTRO BASE</p><h2>Movimientos originales · editar registro</h2></div><span class="small">{{ movements|length }} registros</span></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Fecha</th><th>Tipo</th><th>Detalle</th><th>Cantidad</th><th>Costo unitario / precio venta (Q)</th><th>Origen</th>{% if can_edit %}<th></th>{% endif %}</tr></thead>
+          <tbody>
+          {% for m in movements %}
+          <tr>
+            {% if can_edit %}
+            <td><input form="mov-{{ m.id }}" name="date" type="date" value="{{ m.date }}" required></td>
+            <td><select form="mov-{{ m.id }}" name="type"><option value="entrada" {% if m.type == 'entrada' %}selected{% endif %}>Entrada</option><option value="salida" {% if m.type == 'salida' %}selected{% endif %}>Salida</option></select></td>
+            <td><input form="mov-{{ m.id }}" name="description" value="{{ m.description }}"></td>
+            <td><input form="mov-{{ m.id }}" name="quantity" type="number" min="0.01" step="0.01" value="{{ m.quantity }}" required></td>
+            <td><input form="mov-{{ m.id }}" name="amount" type="number" min="0" step="0.01" value="{{ m.unit_cost if m.type == 'entrada' else m.sale_price }}" required></td>
+            <td><span class="source">{{ m.source }}</span></td>
+            <td>
+              <form id="mov-{{ m.id }}" method="post" action="{{ url_for('update_movement', movement_id=m.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button class="save-button" title="Guardar cambios">✓</button>
+                <button class="save-button" title="Eliminar" formaction="{{ url_for('delete_movement', movement_id=m.id) }}" onclick="return confirm('¿Eliminar este movimiento?');">✕</button>
+              </form>
+            </td>
+            {% else %}
+            <td>{{ m.date }}</td><td>{{ m.type|capitalize }}</td><td>{{ m.description }}</td><td>{{ '%.2f'|format(m.quantity) }}</td>
+            <td>Q {{ '%.2f'|format(m.unit_cost if m.type == 'entrada' else m.sale_price) }}</td><td><span class="source">{{ m.source }}</span></td>
+            {% endif %}
+          </tr>
+          {% else %}
+          <tr><td colspan="7" class="empty">Importa tu primer archivo para comenzar.</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      </section>
+    </section>
+  </main>
+</div>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
